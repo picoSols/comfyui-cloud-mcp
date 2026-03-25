@@ -136,6 +136,8 @@ const configSchema = z.object({
   comfyuiHost: z.string().default("127.0.0.1"),
   comfyuiPort: z.coerce.number().int().positive().optional(),
   comfyuiPath: z.string().optional(),
+  comfyuiApiKey: z.string().optional(),
+  comfyuiCloudUrl: z.string().default("https://cloud.comfy.org"),
   huggingfaceToken: z.string().optional(),
   githubToken: z.string().optional(),
   civitaiApiToken: z.string().optional(),
@@ -147,17 +149,45 @@ const parsedConfig = configSchema.parse({
   comfyuiHost: process.env.COMFYUI_HOST,
   comfyuiPort: process.env.COMFYUI_PORT || undefined,
   comfyuiPath: resolveComfyUIPath(process.env.COMFYUI_PATH),
+  comfyuiApiKey: process.env.COMFYUI_API_KEY || undefined,
+  comfyuiCloudUrl: process.env.COMFYUI_CLOUD_URL,
   huggingfaceToken: process.env.HUGGINGFACE_TOKEN,
   githubToken: process.env.GITHUB_TOKEN,
   civitaiApiToken: process.env.CIVITAI_API_TOKEN,
 });
 
-// Resolve port: explicit env var wins, otherwise auto-detect
-const resolvedPort = parsedConfig.comfyuiPort
-  ?? await detectComfyUIPort(parsedConfig.comfyuiHost);
+/**
+ * Check if we're operating in Comfy Cloud mode.
+ * When COMFYUI_API_KEY is set, all API calls go to the cloud endpoint
+ * instead of a local ComfyUI instance.
+ */
+export function isCloudMode(): boolean {
+  return !!parsedConfig.comfyuiApiKey;
+}
+
+// In cloud mode, skip local port detection — no local ComfyUI needed.
+// In local mode, resolve port: explicit env var wins, otherwise auto-detect.
+let resolvedPort: number;
+if (isCloudMode()) {
+  console.error(
+    `[comfyui-mcp] Cloud mode enabled — connecting to ${parsedConfig.comfyuiCloudUrl}`,
+  );
+  resolvedPort = parsedConfig.comfyuiPort ?? 0; // Not used in cloud mode
+} else {
+  resolvedPort = parsedConfig.comfyuiPort
+    ?? await detectComfyUIPort(parsedConfig.comfyuiHost);
+}
 
 export const config: Config = { ...parsedConfig, resolvedPort };
 
 export function getComfyUIApiHost(): string {
   return `${config.comfyuiHost}:${config.resolvedPort}`;
+}
+
+export function getCloudUrl(): string {
+  return config.comfyuiCloudUrl;
+}
+
+export function getApiKey(): string {
+  return config.comfyuiApiKey ?? "";
 }

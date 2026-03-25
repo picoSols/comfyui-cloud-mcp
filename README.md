@@ -373,6 +373,68 @@ Generates a comprehensive skill file documenting every node, its inputs/outputs,
 
 ---
 
+## Comfy Cloud Support
+
+Set your API key to use [Comfy Cloud](https://cloud.comfy.org) instead of local ComfyUI. No local installation needed — workflows run on cloud GPUs.
+
+### Setup
+
+```bash
+claude mcp add comfyui-cloud \
+  --env COMFYUI_API_KEY=your-key-here \
+  -- npx -y comfyui-cloud-mcp
+```
+
+Or in your Claude Code config (`~/.claude/settings.json`):
+
+```json
+{
+  "mcpServers": {
+    "comfyui-cloud": {
+      "command": "npx",
+      "args": ["-y", "comfyui-cloud-mcp"],
+      "env": {
+        "COMFYUI_API_KEY": "your-key-here"
+      }
+    }
+  }
+}
+```
+
+### How it works
+
+When `COMFYUI_API_KEY` is set, the MCP server automatically switches to **cloud mode**:
+
+- All workflow submissions go to `https://cloud.comfy.org` (or a custom `COMFYUI_CLOUD_URL`)
+- Local port detection is skipped — no local ComfyUI instance required
+- Job status is polled via the cloud API instead of WebSocket
+- Authentication is handled via `X-API-Key` header on all requests
+
+### Supported tools in cloud mode
+
+| Category | Status | Notes |
+|----------|--------|-------|
+| Workflow execution | Supported | `enqueue_workflow`, `get_job_status`, `get_history` |
+| System stats | Supported | Returns cloud placeholder data |
+| Queue management | Partial | `get_queue` returns empty (cloud manages its own queue); `cancel_job` requires `prompt_id` |
+| Samplers/schedulers | Supported | Returns common defaults |
+| Workflow visualization | Supported | Pure logic, no server dependency |
+| Workflow composition | Supported | Template-based, no server dependency |
+| Registry search | Supported | Uses external registry API |
+
+### Not supported in cloud mode
+
+These tools require a local ComfyUI installation and will return clear error messages in cloud mode:
+
+- **Filesystem tools**: `list_workflows`, `get_workflow`, `save_workflow`, `upload_image`, `list_output_images`, `workflow_from_image`
+- **Local model management**: `list_local_models`, `download_model`, `get_checkpoints`, `get_loras`, `get_vaes`
+- **Memory management**: `clear_vram`, `get_embeddings`
+- **Process control**: `stop_comfyui`, `start_comfyui`, `restart_comfyui`
+- **Diagnostics**: `get_logs` (server logs are not exposed by the cloud API)
+- **Node info**: `get_node_info` (depends on installed nodes on the cloud worker)
+
+---
+
 ## Configuration
 
 The server auto-detects your ComfyUI installation and port. Override with environment variables if needed:
@@ -382,6 +444,8 @@ The server auto-detects your ComfyUI installation and port. Override with enviro
 | `COMFYUI_HOST` | `127.0.0.1` | ComfyUI server address |
 | `COMFYUI_PORT` | *(auto-detect)* | ComfyUI server port (tries 8188, then 8000) |
 | `COMFYUI_PATH` | *(auto-detect)* | Path to ComfyUI data directory |
+| `COMFYUI_API_KEY` | | Comfy Cloud API key (enables cloud mode when set) |
+| `COMFYUI_CLOUD_URL` | `https://cloud.comfy.org` | Comfy Cloud API endpoint (override for self-hosted) |
 | `CIVITAI_API_TOKEN` | | CivitAI API token for model downloads |
 | `HUGGINGFACE_TOKEN` | | HuggingFace token for higher API rate limits |
 | `GITHUB_TOKEN` | | GitHub token for skill generation (avoids rate limits) |

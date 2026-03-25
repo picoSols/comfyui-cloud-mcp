@@ -5,6 +5,8 @@ import {
   deleteQueueItem as clientDeleteQueueItem,
   clearQueue as clientClearQueue,
 } from "../comfyui/client.js";
+import { isCloudMode } from "../config.js";
+import * as cloudClient from "../comfyui/cloud-client.js";
 import type { QueueItem } from "../comfyui/types.js";
 import { logger } from "../utils/logger.js";
 
@@ -35,6 +37,15 @@ export async function getQueueSummary(): Promise<QueueSummary> {
 export async function getJobStatus(
   promptId: string,
 ): Promise<{ running: boolean; pending: boolean; done: boolean }> {
+  if (isCloudMode()) {
+    // Use cloud-specific job status endpoint
+    const status = await cloudClient.getJobStatus(promptId);
+    return {
+      running: status.status === "in_progress",
+      pending: status.status === "pending",
+      done: status.status === "completed" || status.status === "failed",
+    };
+  }
   const client = getClient();
   return client.getPromptStatus(promptId);
 }

@@ -7,7 +7,8 @@ import {
   getHistory,
   type HistoryEntry,
 } from "../comfyui/client.js";
-import { getComfyUIApiHost } from "../config.js";
+import { getComfyUIApiHost, isCloudMode, getCloudUrl } from "../config.js";
+import * as cloudClient from "../comfyui/cloud-client.js";
 import { attachExecutionListeners } from "../comfyui/events.js";
 import { logger } from "../utils/logger.js";
 
@@ -72,6 +73,11 @@ function buildImageUrl(
   subfolder: string,
   type: string,
 ): string {
+  if (isCloudMode()) {
+    const base = getCloudUrl().replace(/\/+$/, "");
+    const params = new URLSearchParams({ filename, subfolder, type });
+    return `${base}/api/view?${params.toString()}`;
+  }
   const host = getComfyUIApiHost();
   const params = new URLSearchParams({ filename, subfolder, type });
   return `http://${host}/view?${params.toString()}`;
@@ -265,82 +271,112 @@ export const JobWatcher = {
     };
     activeWatchers.set(promptId, state);
 
-    // ── WebSocket track (best-effort) ──
-    try {
-      const client = getClient();
-      if (!client.closed) {
-        state.wsCleanup = attachExecutionListeners(client, promptId, {
-          onComplete: () => {
-            handleCompletion(promptId, state, "ws").catch((err) =>
-              logger.error("WS completion handler error", {
-                prompt_id: promptId,
-                error: err instanceof Error ? err.message : err,
-              }),
-            );
-          },
-          onError: () => {
-            handleCompletion(promptId, state, "ws").catch((err) =>
-              logger.error("WS error handler error", {
-                prompt_id: promptId,
-                error: err instanceof Error ? err.message : err,
-              }),
-            );
-          },
-        });
-        logger.info("WS listeners attached", { prompt_id: promptId });
-      } else {
-        logger.info("WS not connected, polling-only mode", {
+    // ── WebSocket track (best-effort, local mode only) ──
+    if (!isCloudMode()) {
+      try {
+        const client = getClient();
+        if (!client.closed) {
+          state.wsCleanup = attachExecutionListeners(client, promptId, {
+            onComplete: () => {
+              handleCompletion(promptId, state, "ws").catch((err) =>
+                logger.error("WS completion handler error", {
+                  prompt_id: promptId,
+                  error: err instanceof Error ? err.message : err,
+                }),
+              );
+            },
+            onError: () => {
+              handleCompletion(promptId, state, "ws").catch((err) =>
+                logger.error("WS error handler error", {
+                  prompt_id: promptId,
+                  error: err instanceof Error ? err.message : err,
+                }),
+              );
+            },
+          });
+          logger.info("WS listeners attached", { prompt_id: promptId });
+        } else {
+          logger.info("WS not connected, polling-only mode", {
+            prompt_id: promptId,
+          });
+          // Try to connect in background for future use
+          ensureConnected().then(
+            (client) => {
+              if (!state.completed) {
+                state.wsCleanup = attachExecutionListeners(client, promptId, {
+                  onComplete: () => {
+                    handleCompletion(promptId, state, "ws").catch(() => {});
+                  },
+                  onError: () => {
+                    handleCompletion(promptId, state, "ws").catch(() => {});
+                  },
+                });
+                logger.info("Late WS listeners attached", {
+                  prompt_id: promptId,
+                });
+              }
+            },
+            () => {
+              // WS connection failed — polling will handle it
+            },
+          );
+        }
+      } catch {
+        logger.info("WS setup failed, polling-only mode", {
           prompt_id: promptId,
         });
-        // Try to connect in background for future use
-        ensureConnected().then(
-          (client) => {
-            if (!state.completed) {
-              state.wsCleanup = attachExecutionListeners(client, promptId, {
-                onComplete: () => {
-                  handleCompletion(promptId, state, "ws").catch(() => {});
-                },
-                onError: () => {
-                  handleCompletion(promptId, state, "ws").catch(() => {});
-                },
-              });
-              logger.info("Late WS listeners attached", {
-                prompt_id: promptId,
-              });
-            }
-          },
-          () => {
-            // WS connection failed — polling will handle it
-          },
-        );
       }
-    } catch {
-      logger.info("WS setup failed, polling-only mode", {
+    } else {
+      logger.info("Cloud mode: polling-only (no WebSocket)", {
         prompt_id: promptId,
       });
     }
 
     // ── Polling track ──
+    // In cloud mode, use cloud job status API; in local mode, poll history.
     state.pollTimer = setInterval(() => {
       if (state.completed) return;
-      getHistory(promptId)
-        .then((history) => {
-          const entry = history[promptId];
-          if (entry?.status.completed) {
-            handleCompletion(promptId, state, "poll").catch((err) =>
-              logger.error("Poll completion handler error", {
-                prompt_id: promptId,
-                error: err instanceof Error ? err.message : err,
-              }),
-            );
-          }
-        })
-        .catch((err) => {
-          logger.warn("Poll getHistory error", {
-            prompt_id: promptId,
-            error: err instanceof Error ? err.message : err,
+
+      if (isCloudMode()) {
+        // Cloud: poll job status endpoint
+        cloudClient.getJobStatus(promptId)
+          .then((jobStatus) => {
+            if (jobStatus.status === "completed" || jobStatus.status === "failed") {
+              handleCompletion(promptId, state, "poll").catch((err) =>
+                logger.error("Cloud poll completion handler error", {
+                  prompt_id: promptId,
+                  error: err instanceof Error ? err.message : err,
+                }),
+              );
+            }
+          })
+          .catch((err) => {
+            logger.warn("Cloud poll getJobStatus error", {
+              prompt_id: promptId,
+              error: err instanceof Error ? err.message : err,
+            });
           });
-        });
+      } else {
+        // Local: poll history
+        getHistory(promptId)
+          .then((history) => {
+            const entry = history[promptId];
+            if (entry?.status.completed) {
+              handleCompletion(promptId, state, "poll").catch((err) =>
+                logger.error("Poll completion handler error", {
+                  prompt_id: promptId,
+                  error: err instanceof Error ? err.message : err,
+                }),
+              );
+            }
+          })
+          .catch((err) => {
+            logger.warn("Poll getHistory error", {
+              prompt_id: promptId,
+              error: err instanceof Error ? err.message : err,
+            });
+          });
+      }
     }, POLL_INTERVAL_MS);
 
     // ── Timeout ──

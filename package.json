@@ -1,11 +1,11 @@
 {
-  "name": "comfyui-mcp",
-  "version": "0.3.2",
-  "description": "MCP server for ComfyUI — workflow execution, visualization, composition, registry, and skill generation",
+  "name": "comfyui-cloud-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for ComfyUI + Comfy Cloud — workflow execution, visualization, composition, registry, and skill generation. Fork of comfyui-mcp with Comfy Cloud API support.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "comfyui-mcp": "dist/index.js"
+    "comfyui-cloud-mcp": "dist/index.js"
   },
   "scripts": {
     "build": "tsc",
